@@ -46,12 +46,13 @@ const (
 )
 
 type Forward struct {
-	Target *Info
-	Name   string
-	Master bool
-	Info   ForwardInfo // 假设这是你原来的类型
-	cancel context.CancelFunc
-	ctx    context.Context
+	Target    *Info
+	Name      string
+	Master    bool
+	Info      ForwardInfo // 假设这是你原来的类型
+	requested bool
+	cancel    context.CancelFunc
+	ctx       context.Context
 
 	ln          net.Listener // TCP 监听器
 	udpLn       *net.UDPConn // UDP 监听器
@@ -66,12 +67,13 @@ func (info *Info) StartForward(data *Forward) error {
 	ctx, cancel := context.WithCancel(parent)
 
 	f := &Forward{
-		Target: info,
-		Name:   data.Name,
-		Master: data.Master,
-		Info:   data.Info,
-		cancel: cancel,
-		ctx:    ctx,
+		Target:    info,
+		Name:      data.Name,
+		Master:    data.Master,
+		Info:      data.Info,
+		requested: data.requested,
+		cancel:    cancel,
+		ctx:       ctx,
 	}
 
 	// Bind before publishing the forward, so an occupied port cannot become a
@@ -160,7 +162,7 @@ func (info *Info) GetOnForwardServer() []*core_grpc.ForwardDTO {
 
 func (f *Forward) RunCustomer(stream *quic.Stream) {
 	logger.Sugar.Infof("RunCustomer stream id: %d", stream.StreamID())
-	if f.Target == nil || f.Target.authorizeRemoteForwardDial(f.Info.LAddr, f.Info.Proto) != nil {
+	if !f.canDialTarget() {
 		stream.CancelRead(403)
 		stream.CancelWrite(403)
 		return
@@ -281,7 +283,7 @@ func (f *Forward) runUDPCustomer(stream *quic.Stream) {
 		return
 	}
 
-	if f.Target == nil || f.Target.authorizeRemoteForwardDial(f.Info.LAddr, f.Info.Proto) != nil {
+	if !f.canDialTarget() {
 		stream.CancelRead(403)
 		stream.CancelWrite(403)
 		return

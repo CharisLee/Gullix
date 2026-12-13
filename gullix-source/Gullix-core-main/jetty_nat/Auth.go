@@ -211,9 +211,10 @@ func (a *AppConfig) IsKeyAllowed(key string) bool {
 
 func (a *AppConfig) isKeyAllowedLocked(key string) bool {
 	_, ok := a.Whitelist[key]
-	if ok {
-		return true
-	}
+	return ok || a.isAccountPeerLocked(key)
+}
+
+func (a *AppConfig) isAccountPeerLocked(key string) bool {
 	_, accountPeer := a.accountPeers[key]
 	return accountPeer && time.Now().Before(a.accountPeersUntil)
 }

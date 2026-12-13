@@ -41,13 +41,16 @@ func (s *CoreGrpcServer) TrustPeer(ctx context.Context, r *core_grpc.TrustPeerRe
 }
 
 func (s *CoreGrpcServer) GetPeerPermissions(_ context.Context, r *core_grpc.GetPeerPermissionsRequest) (*core_grpc.GetPeerPermissionsResponse, error) {
-	if r == nil || !s.coreMgr.GetConfig().IsWhitelisted(r.PublicKey) {
-		return nil, status.Error(codes.NotFound, "设备不在白名单中")
+	permission, publishedForward, known := s.coreMgr.GetConfig().PeerPermissionSnapshot(r.GetPublicKey())
+	if !known {
+		return nil, status.Error(codes.NotFound, "设备不在信任列表或同账号设备列表中")
 	}
-	permission := s.coreMgr.GetConfig().PeerPermissionSnapshot(r.PublicKey)
 	response := &core_grpc.GetPeerPermissionsResponse{}
 	if permission.TunJoin {
 		response.Grants = append(response.Grants, &core_grpc.PeerPermissionGrant{Capability: JettyNat.CapabilityTunJoin})
+	}
+	if publishedForward {
+		response.Grants = append(response.Grants, &core_grpc.PeerPermissionGrant{Capability: JettyNat.CapabilityPublishedForward})
 	}
 	for _, rule := range permission.ForwardListen {
 		response.Grants = append(response.Grants, permissionGrantDTO(JettyNat.CapabilityForwardListen, rule))

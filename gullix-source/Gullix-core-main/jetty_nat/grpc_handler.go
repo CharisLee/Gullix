@@ -243,6 +243,9 @@ func (j *jettyControlServer) StartTunMode(ctx context.Context,
 
 	NatInfoMgr.tunMu.Lock()
 	defer NatInfoMgr.tunMu.Unlock()
+	if !NatInfoMgr.Config.AllowsTunJoin(info.GetPubKey()) {
+		return nil, errors.New("对端未获准使用 TUN 组网")
+	}
 	if !NatInfoMgr.Config.tunReady() {
 		return nil, errors.New("本机已关闭 TUN 组网")
 	}

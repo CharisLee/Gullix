@@ -310,6 +310,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(gateway.connectedKey, 'e' * 64);
     expect(controller.snapshot.trusted, isEmpty);
+
+    await tester.tap(find.widgetWithText(TextButton, '设备详情').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设备权限'));
+    await tester.pumpAndSettle();
+    final tun = find.widgetWithText(SwitchListTile, '允许 TUN 组网');
+    final forwarding = find.widgetWithText(SwitchListTile, '允许已发布服务转发');
+    expect(tester.widget<SwitchListTile>(tun).value, isTrue);
+    expect(tester.widget<SwitchListTile>(forwarding).value, isTrue);
+    await tester.tap(forwarding);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(forwarding).value, isFalse);
+    expect(controller.snapshot.trusted, isEmpty);
+    await tester.tap(find.text('关闭').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    final manageTrust = find.widgetWithText(TextButton, '管理信任');
+    await tester.ensureVisible(manageTrust);
+    await tester.tap(manageTrust);
+    await tester.pumpAndSettle();
+    final laptop = find.widgetWithText(ListTile, '账号内的笔记本');
+    await tester.tap(
+      find.descendant(of: laptop, matching: find.byTooltip('设备权限')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tun).value, isTrue);
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(controller.shutdown);
   });

@@ -3,7 +3,61 @@ package JettyNat
 import (
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestAccountPeerDefaultsAndOverrides(t *testing.T) {
+	t.Chdir(t.TempDir())
+	key := strings.Repeat("ef", 32)
+	cfg := &AppConfig{
+		accountPeers:      map[string]string{key: "account peer"},
+		accountPeersUntil: time.Now().Add(time.Minute),
+	}
+	service := &ForwardServer{Name: "published", LAddr: "127.0.0.1:8080", Proto: "tcp"}
+	m := &NatInfoManager{Config: cfg, ForwardServer: map[string]*ForwardServer{service.Name: service}}
+	forward := &Forward{Name: service.Name, Info: ForwardInfo{LAddr: service.LAddr, RAddr: "127.0.0.1:15000", Proto: service.Proto}}
+	permission, publishedForward, known := cfg.PeerPermissionSnapshot(key)
+	if !known || !permission.TunJoin || !publishedForward || !cfg.AllowsTunJoin(key) || !m.allowsForwardDial(key, forward) {
+		t.Fatal("same-account defaults were not available")
+	}
+	if cfg.allowsForwardListen(key, forward) {
+		t.Fatal("an unsolicited listener was allowed")
+	}
+	forward.requested = true
+	if !cfg.allowsForwardListen(key, forward) {
+		t.Fatal("a locally requested mapping was denied")
+	}
+	forward.Info.LAddr = "127.0.0.1:8081"
+	if m.allowsForwardDial(key, forward) {
+		t.Fatal("an unpublished target was allowed")
+	}
+	forward.Info.LAddr = service.LAddr
+
+	for _, capability := range []string{CapabilityTunJoin, CapabilityPublishedForward} {
+		if err := cfg.SetPeerPermission(key, capability, ForwardPermissionRule{}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := LoadPeerPermissions(PeerPermissionsPath)
+	if err != nil || !loaded[key].DenyAccountTUN || !loaded[key].DenyAccountForward {
+		t.Fatalf("disabled defaults were not persisted: %v, %v", loaded, err)
+	}
+	if cfg.AllowsTunJoin(key) || m.allowsForwardDial(key, forward) || cfg.allowsForwardListen(key, forward) {
+		t.Fatal("disabled defaults were still allowed")
+	}
+	for _, capability := range []string{CapabilityTunJoin, CapabilityPublishedForward} {
+		if err := cfg.SetPeerPermission(key, capability, ForwardPermissionRule{}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !cfg.AllowsTunJoin(key) || !m.allowsForwardDial(key, forward) || !cfg.allowsForwardListen(key, forward) {
+		t.Fatal("the defaults could not be restored")
+	}
+	cfg.accountPeersUntil = time.Now().Add(-time.Second)
+	if cfg.AllowsTunJoin(key) || m.allowsForwardDial(key, forward) || cfg.allowsForwardListen(key, forward) {
+		t.Fatal("expired account trust retained default permissions")
+	}
+}
 
 func TestPeerPermissionsRequireWhitelistAndMatchForwardScope(t *testing.T) {
 	key := strings.Repeat("ab", 32)

@@ -770,7 +770,7 @@ extension _Dialogs on _GullixShellState {
                       : c.tr('虚拟组网已开启', 'Virtual networking enabled'),
                 ),
               ),
-              if (c.snapshot.trustedDevices.containsKey(d.key))
+              if (d.accountPeer || c.snapshot.trustedDevices.containsKey(d.key))
                 TextButton.icon(
                   onPressed: c.connected && !c.busy
                       ? () => managePeerPermissions(d.key, d.name)
@@ -1507,7 +1507,16 @@ extension _Dialogs on _GullixShellState {
                   ListTile(
                     title: Text(entry.value),
                     subtitle: Text(shortKey(entry.key)),
-                    trailing: accountPeerBadge(),
+                    onTap: c.connected && !c.busy
+                        ? () => managePeerPermissions(entry.key, entry.value)
+                        : null,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        accountPeerBadge(),
+                        peerPermissionButton(entry.key, entry.value),
+                      ],
+                    ),
                   ),
                 for (final entry in c.snapshot.trustedDevices.entries)
                   ListTile(
@@ -1527,19 +1536,7 @@ extension _Dialogs on _GullixShellState {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          tooltip: c.tr('设备权限', 'Device permissions'),
-                          onPressed: c.connected && !c.busy
-                              ? () => managePeerPermissions(
-                                  entry.key,
-                                  entry.value,
-                                )
-                              : null,
-                          icon: const Icon(
-                            Icons.admin_panel_settings_outlined,
-                            size: 19,
-                          ),
-                        ),
+                        peerPermissionButton(entry.key, entry.value),
                         IconButton(
                           tooltip: c.tr('撤销信任', 'Revoke trust'),
                           onPressed: c.busy || !c.connected

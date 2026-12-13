@@ -490,9 +490,9 @@ func permissionRequest(args []string, remove bool) (*pb.SetPeerPermissionRequest
 		Capability: strings.ToLower(args[1]),
 		Remove:     remove,
 	}
-	if request.Capability == JettyNat.CapabilityTunJoin {
+	if request.Capability == JettyNat.CapabilityTunJoin || request.Capability == JettyNat.CapabilityPublishedForward {
 		if arg(args, 2) != "" || arg(args, 3) != "" || arg(args, 4) != "" {
-			return nil, tr("tun.join 不接受地址、协议或端口范围", "tun.join does not take an address, protocol or port range")
+			return nil, tr("此权限不接受地址、协议或端口范围", "This capability does not take an address, protocol or port range")
 		}
 		return request, nil
 	}

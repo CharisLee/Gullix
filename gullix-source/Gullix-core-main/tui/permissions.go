@@ -28,6 +28,12 @@ func (m *terminal) peerPermissionRow(inventory *permissionInventory) row {
 			tunGranted = true
 			continue
 		}
+		if grant.GetCapability() == JettyNat.CapabilityPublishedForward {
+			item := m.option("revoke", []string{key, JettyNat.CapabilityPublishedForward}, true)
+			item.label = l.text("撤销已发布服务的默认转发权限", "Revoke default forwarding for published services")
+			revocations = append(revocations, item)
+			continue
+		}
 		ports := strconv.FormatUint(uint64(grant.GetPortStart()), 10)
 		if grant.GetPortEnd() != grant.GetPortStart() {
 			ports += "-" + strconv.FormatUint(uint64(grant.GetPortEnd()), 10)

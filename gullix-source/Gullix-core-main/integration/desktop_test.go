@@ -9,6 +9,7 @@ import (
 	"core/tun"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -17,11 +18,14 @@ import (
 	"gopkg.in/ini.v1"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -46,10 +50,24 @@ func freeTCP(t *testing.T) string {
 }
 func startNode(t *testing.T, binary, name string, customize ...func(*ini.File)) *node {
 	t.Helper()
+	return startNodeWithToken(t, binary, name, "", customize...)
+}
+
+func startNodeWithToken(t *testing.T, binary, name, token string, customize ...func(*ini.File)) *node {
+	t.Helper()
 	dir := t.TempDir()
 	r, e := desktopinit.Create(dir, name)
 	if e != nil {
 		t.Fatal(e)
+	}
+	if token != "" {
+		credential, err := json.Marshal(map[string]string{"publicKey": r.PublicKey, "token": token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config", "account.json"), credential, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	u, e := net.ListenPacket("udp", "127.0.0.1:0")
 	if e != nil {
@@ -157,6 +175,86 @@ func grantForwarding(t *testing.T, consumer, publisher *node, listenAddr, servic
 	t.Helper()
 	grantForwardPermission(t, consumer, publisher, JettyNat.CapabilityForwardListen, listenAddr, protocol)
 	grantForwardPermission(t, publisher, consumer, JettyNat.CapabilityForwardDial, serviceAddr, protocol)
+}
+
+func TestSameAccountPublishedForwardRoundTrip(t *testing.T) {
+	binary := os.Getenv("GULLIX_TEST_BINARY")
+	if binary == "" {
+		t.Skip("set GULLIX_TEST_BINARY to run real two-process integration")
+	}
+	var roster sync.Map
+	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			PublicKey string `json:"publicKey"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/device/challenge":
+			_ = json.NewEncoder(w).Encode(map[string]string{"challengeId": "test", "challenge": "test"})
+		case "/api/device/account-peers":
+			roster.Store(request.PublicKey, "Account peer")
+			peers := map[string]string{}
+			roster.Range(func(key, name any) bool {
+				if key != request.PublicKey {
+					peers[key.(string)] = name.(string)
+				}
+				return true
+			})
+			_ = json.NewEncoder(w).Encode(peers)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(portal.Close)
+	t.Setenv("GULLIX_PORTAL_URL", portal.URL)
+	a := startNodeWithToken(t, binary, "Consumer", strings.Repeat("a", 64))
+	b := startNodeWithToken(t, binary, "Publisher", strings.Repeat("b", 64))
+	r, err := a.api.DirectConnect(a.ctx, &pb.DirectConnectRequest{Addr: b.udp})
+	must(t, r, err)
+	grants, err := a.api.GetPeerPermissions(a.ctx, &pb.GetPeerPermissionsRequest{PublicKey: b.pub})
+	if err != nil || len(grants.GetGrants()) != 2 {
+		t.Fatalf("same-account permission defaults: %v, %v", grants, err)
+	}
+
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echo.Close()
+	go func() {
+		conn, err := echo.Accept()
+		if err == nil {
+			defer conn.Close()
+			_, _ = io.Copy(conn, conn)
+		}
+	}()
+	ip, port, _ := net.SplitHostPort(echo.Addr().String())
+	r, err = b.api.SetNewForward(b.ctx, &pb.SetNewForwardRequest{IP: ip, Proto: "tcp", Ports: []string{port}})
+	must(t, r, err)
+	services, err := a.api.GetInfoForwards(a.ctx, &pb.GetInfoByNameRequest{Name: b.pub})
+	if err != nil || len(services.GetList()) != 1 {
+		t.Fatalf("remote discovery: %v, %v", services, err)
+	}
+	listen := freeTCP(t)
+	r, err = a.api.OpenForward(a.ctx, &pb.OpenForwardRequest{TargetName: b.pub, ForwardName: services.List[0].Name, ListenAddr: listen})
+	must(t, r, err)
+	conn, err := net.DialTimeout("tcp", listen, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.WriteString(conn, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var reply [4]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil || string(reply[:]) != "test" {
+		t.Fatalf("same-account forward round trip: %q, %v", reply, err)
+	}
 }
 
 func TestDesktopTLSAuthAndTCPRoundTrip(t *testing.T) {

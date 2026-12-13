@@ -15,9 +15,10 @@ import (
 const PeerPermissionsPath = "./config/peer-permissions.json"
 
 const (
-	CapabilityTunJoin       = "tun.join"
-	CapabilityForwardListen = "forward.listen"
-	CapabilityForwardDial   = "forward.dial"
+	CapabilityTunJoin          = "tun.join"
+	CapabilityForwardListen    = "forward.listen"
+	CapabilityForwardDial      = "forward.dial"
+	CapabilityPublishedForward = "forward.published"
 )
 
 type ForwardPermissionRule struct {
@@ -28,9 +29,11 @@ type ForwardPermissionRule struct {
 }
 
 type PeerPermission struct {
-	TunJoin       bool                    `json:"tun_join,omitempty"`
-	ForwardListen []ForwardPermissionRule `json:"forward_listen,omitempty"`
-	ForwardDial   []ForwardPermissionRule `json:"forward_dial,omitempty"`
+	TunJoin            bool                    `json:"tun_join,omitempty"`
+	ForwardListen      []ForwardPermissionRule `json:"forward_listen,omitempty"`
+	ForwardDial        []ForwardPermissionRule `json:"forward_dial,omitempty"`
+	DenyAccountTUN     bool                    `json:"deny_account_tun,omitempty"`
+	DenyAccountForward bool                    `json:"deny_account_forward,omitempty"`
 }
 
 func LoadPeerPermissions(path string) (map[string]PeerPermission, error) {
@@ -125,32 +128,39 @@ func (a *AppConfig) SetPeerPermission(key, capability string, rule ForwardPermis
 		return errors.New("需要 64 位十六进制设备公钥")
 	}
 	key = strings.ToLower(key)
-	if capability != CapabilityTunJoin && capability != CapabilityForwardListen && capability != CapabilityForwardDial {
-		return errors.New("未知的功能权限")
-	}
-	if capability == CapabilityTunJoin {
+	switch capability {
+	case CapabilityTunJoin, CapabilityPublishedForward:
 		if rule != (ForwardPermissionRule{}) {
-			return errors.New("TUN 权限不接受地址范围")
+			return errors.New("此权限不接受地址、协议或端口范围")
 		}
-	} else {
+	case CapabilityForwardListen, CapabilityForwardDial:
 		rule, err = normalizeForwardPermissionRule(rule)
 		if err != nil {
 			return err
 		}
+	default:
+		return errors.New("未知的功能权限")
 	}
 
 	desktopConfigMu.Lock()
 	defer desktopConfigMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, trusted := a.Whitelist[key]; !trusted {
-		return errors.New("只有白名单设备可以授予功能权限")
+	if !a.isKeyAllowedLocked(key) {
+		return errors.New("只有已信任或同账号设备可以设置功能权限")
 	}
 	next := clonePeerPermissions(a.PeerPermissions)
 	permission := next[key]
 	switch capability {
 	case CapabilityTunJoin:
-		permission.TunJoin = !remove
+		_, manuallyTrusted := a.Whitelist[key]
+		permission.TunJoin = !remove && manuallyTrusted
+		permission.DenyAccountTUN = remove && (a.isAccountPeerLocked(key) || permission.DenyAccountTUN)
+	case CapabilityPublishedForward:
+		if !a.isAccountPeerLocked(key) {
+			return errors.New("只有同账号设备可以设置已发布服务的默认转发权限")
+		}
+		permission.DenyAccountForward = remove
 	case CapabilityForwardListen:
 		permission.ForwardListen = updatePermissionRules(permission.ForwardListen, rule, remove)
 	case CapabilityForwardDial:
@@ -168,17 +178,17 @@ func (a *AppConfig) SetPeerPermission(key, capability string, rule ForwardPermis
 	return nil
 }
 
-func (a *AppConfig) IsWhitelisted(key string) bool {
+func (a *AppConfig) PeerPermissionSnapshot(key string) (permission PeerPermission, publishedForward, known bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	_, ok := a.Whitelist[key]
-	return ok
-}
-
-func (a *AppConfig) PeerPermissionSnapshot(key string) PeerPermission {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return clonePeerPermission(a.PeerPermissions[key])
+	accountPeer := a.isAccountPeerLocked(key)
+	_, manuallyTrusted := a.Whitelist[key]
+	if !manuallyTrusted && !accountPeer {
+		return PeerPermission{}, false, false
+	}
+	permission = clonePeerPermission(a.PeerPermissions[key])
+	permission.TunJoin = permission.TunJoin || accountPeer && !permission.DenyAccountTUN
+	return permission, accountPeer && !permission.DenyAccountForward, true
 }
 
 func (a *AppConfig) PeerPermissionList() map[string]PeerPermission {
@@ -188,24 +198,28 @@ func (a *AppConfig) PeerPermissionList() map[string]PeerPermission {
 }
 
 func (a *AppConfig) AllowsTunJoin(key string) bool {
-	if !a.IsWhitelisted(key) {
-		return false
-	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.PeerPermissions[key].TunJoin
+	permission := a.PeerPermissions[key]
+	return a.isKeyAllowedLocked(key) && (permission.TunJoin || a.isAccountPeerLocked(key) && !permission.DenyAccountTUN)
+}
+
+func (a *AppConfig) allowsPublishedForward(key string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.isAccountPeerLocked(key) && !a.PeerPermissions[key].DenyAccountForward
 }
 
 func (a *AppConfig) AllowsForward(key, capability, endpoint, protocol string) bool {
-	if !a.IsWhitelisted(key) {
-		return false
-	}
 	addr, err := netip.ParseAddrPort(endpoint)
 	if err != nil || addr.Port() == 0 {
 		return false
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	if !a.isKeyAllowedLocked(key) {
+		return false
+	}
 	permission := a.PeerPermissions[key]
 	var rules []ForwardPermissionRule
 	switch capability {
@@ -267,18 +281,13 @@ func clonePeerPermissions(permissions map[string]PeerPermission) map[string]Peer
 }
 
 func permissionEmpty(permission PeerPermission) bool {
-	return !permission.TunJoin && len(permission.ForwardListen) == 0 && len(permission.ForwardDial) == 0
+	return !permission.TunJoin && !permission.DenyAccountTUN && !permission.DenyAccountForward &&
+		len(permission.ForwardListen) == 0 && len(permission.ForwardDial) == 0
 }
 
-func (info *Info) authorizeRemoteForwardListen(rAddr, protocol string) error {
-	if info == nil || !info.peerAuthorized() {
-		return errors.New("对端身份尚未准入")
-	}
-	cfg := NatInfoMgr.GetConfig()
-	if cfg == nil || !cfg.AllowsForward(info.GetPubKey(), CapabilityForwardListen, rAddr, protocol) {
-		return errors.New("对端未获准在此地址和端口监听")
-	}
-	return nil
+func (a *AppConfig) allowsForwardListen(key string, forward *Forward) bool {
+	return forward.requested && a.allowsPublishedForward(key) ||
+		a.AllowsForward(key, CapabilityForwardListen, forward.Info.RAddr, forward.Info.Proto)
 }
 
 const maxRemoteForwardsPerPeer = 32
@@ -294,11 +303,18 @@ func (info *Info) StartRemoteForward(forward *Forward) error {
 	if err != nil || listenAddress.Port() == 0 {
 		return errors.New("对端监听地址或端口无效")
 	}
-	if err := info.authorizeRemoteForwardListen(forward.Info.RAddr, forward.Info.Proto); err != nil {
-		return err
+	if !info.peerAuthorized() {
+		return errors.New("对端身份尚未准入")
 	}
 	info.remoteForwardMu.Lock()
 	defer info.remoteForwardMu.Unlock()
+	info.mu.Lock()
+	forward.requested = info.requestedForwards[forward.Name] == forward.Info.RAddr
+	info.mu.Unlock()
+	cfg := NatInfoMgr.GetConfig()
+	if cfg == nil || !cfg.allowsForwardListen(info.GetPubKey(), forward) {
+		return errors.New("对端未获准在此地址和端口监听")
+	}
 	active := 0
 	for _, current := range info.snapshotForwards() {
 		if current.Master {
@@ -311,24 +327,31 @@ func (info *Info) StartRemoteForward(forward *Forward) error {
 	return info.StartForward(forward)
 }
 
-func (info *Info) authorizeRemoteForwardDial(lAddr, protocol string) error {
-	if info == nil || !info.peerAuthorized() {
-		return errors.New("对端身份尚未准入")
+func (f *Forward) canDialTarget() bool {
+	m := GetManager()
+	return f.Target != nil && f.Target.peerAuthorized() && m != nil &&
+		m.allowsForwardDial(f.Target.GetPubKey(), f)
+}
+
+func (m *NatInfoManager) allowsForwardDial(key string, forward *Forward) bool {
+	if m.Config.AllowsForward(key, CapabilityForwardDial, forward.Info.LAddr, forward.Info.Proto) {
+		return true
 	}
-	cfg := NatInfoMgr.GetConfig()
-	if cfg == nil || !cfg.AllowsForward(info.GetPubKey(), CapabilityForwardDial, lAddr, protocol) {
-		return errors.New("对端未获准连接此地址和端口")
+	if !m.Config.allowsPublishedForward(key) {
+		return false
 	}
-	return nil
+	service, ok := m.GetForwardServerByName(forward.Name)
+	return ok && service.LAddr == forward.Info.LAddr && service.Proto == forward.Info.Proto
 }
 
 func (a *AppConfig) EnforcePeerPermissions(key string) {
-	if NatInfoMgr == nil || NatInfoMgr.Config == nil {
+	m := GetManager()
+	if m == nil || m.Config != a {
 		return
 	}
-	permission := a.PeerPermissionSnapshot(key)
-	if peer, ok := NatInfoMgr.GetInfoByPubKey(key); ok && peer != nil {
-		if !permission.TunJoin {
+	if peer, ok := m.GetInfoByPubKey(key); ok && peer != nil {
+		m.tunMu.Lock()
+		if !a.AllowsTunJoin(key) {
 			peer.mu.Lock()
 			tun := peer.tun
 			peer.mu.Unlock()
@@ -336,12 +359,12 @@ func (a *AppConfig) EnforcePeerPermissions(key string) {
 				tun.cancel()
 			}
 		}
+		m.tunMu.Unlock()
+		peer.remoteForwardMu.Lock()
+		defer peer.remoteForwardMu.Unlock()
 		for _, forward := range peer.snapshotForwards() {
-			capability, endpoint := CapabilityForwardDial, forward.Info.LAddr
-			if forward.Master {
-				capability, endpoint = CapabilityForwardListen, forward.Info.RAddr
-			}
-			if !a.AllowsForward(key, capability, endpoint, forward.Info.Proto) {
+			if forward.Master && !a.allowsForwardListen(key, forward) ||
+				!forward.Master && !m.allowsForwardDial(key, forward) {
 				forward.Stop()
 			}
 		}

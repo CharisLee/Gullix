@@ -1,14 +1,14 @@
 part of 'app.dart';
 
-const _tunPermission = (
-  capability: 'tun.join',
-  network: '',
-  protocol: '',
-  portStart: 0,
-  portEnd: 0,
-);
-
 extension _PeerPermissions on _GullixShellState {
+  Widget peerPermissionButton(String key, String name) => IconButton(
+    tooltip: c.tr('设备权限', 'Device permissions'),
+    onPressed: c.connected && !c.busy
+        ? () => managePeerPermissions(key, name)
+        : null,
+    icon: const Icon(Icons.admin_panel_settings_outlined, size: 19),
+  );
+
   String _capabilityLabel(String capability) => switch (capability) {
     'forward.listen' => c.tr('在本机监听', 'Listen on this device'),
     'forward.dial' => c.tr('连接本机侧的目标', 'Connect to a target from this device'),
@@ -83,7 +83,9 @@ extension _PeerPermissions on _GullixShellState {
                       }
                       final grants = snapshot.requireData;
                       final forwarded = grants.where(
-                        (p) => p.capability != 'tun.join',
+                        (p) =>
+                            p != tunPeerPermission &&
+                            p != publishedForwardPeerPermission,
                       );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -99,12 +101,37 @@ extension _PeerPermissions on _GullixShellState {
                                 'Enable TUN and grant each device permission on both ends.',
                               ),
                             ),
-                            value: grants.contains(_tunPermission),
+                            value: grants.contains(tunPeerPermission),
                             onChanged: saving
                                 ? null
                                 : (value) =>
-                                      save(_tunPermission, remove: !value),
+                                      save(tunPeerPermission, remove: !value),
                           ),
+                          if (c.gateway.accountPeers.containsKey(key))
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                c.tr(
+                                  '允许已发布服务转发',
+                                  'Allow forwarding for published services',
+                                ),
+                              ),
+                              subtitle: Text(
+                                c.tr(
+                                  '同账号设备默认允许。可访问已发布的服务，并在本机发起访问时建立映射。',
+                                  'Allowed by default for same-account devices. Covers published services and mappings requested on this device.',
+                                ),
+                              ),
+                              value: grants.contains(
+                                publishedForwardPeerPermission,
+                              ),
+                              onChanged: saving
+                                  ? null
+                                  : (value) => save(
+                                      publishedForwardPeerPermission,
+                                      remove: !value,
+                                    ),
+                            ),
                           const Divider(),
                           Text(c.tr('转发权限', 'Forwarding permissions')),
                           if (forwarded.isEmpty)

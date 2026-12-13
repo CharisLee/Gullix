@@ -1131,8 +1131,8 @@ extension _Pages on _GullixShellState {
                 'Map a remote service to a local port and access it at the local address.',
               )
             : c.tr(
-                '发布后，在设备权限中授予对方访问该目标地址和端口的权限。',
-                'After publishing, grant the peer permission to connect to the target address and port in Device permissions.',
+                '同账号设备默认可访问已发布的服务。其他设备可在设备权限中按目标地址和端口授权。',
+                'Same-account devices can access published services by default. Grant access to other devices by target address and port in Device permissions.',
               ),
         serviceTab == 0 ? Icons.login_rounded : Icons.share_outlined,
       ),

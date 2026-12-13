@@ -58,6 +58,7 @@ class DemoGateway implements CoreGateway {
   ];
   final Map<String, String> _trusted = {};
   final _permissions = <String, Set<PeerPermission>>{};
+  final _disabledAccountPermissions = <String, Set<PeerPermission>>{};
   final Map<String, String> _blocked = {};
   @override
   bool usesCustomLighthouse = false;
@@ -179,8 +180,15 @@ class DemoGateway implements CoreGateway {
   }
 
   @override
-  Future<List<PeerPermission>> peerPermissions(String key) async =>
-      List.of(_permissions[key] ?? const <PeerPermission>{});
+  Future<List<PeerPermission>> peerPermissions(String key) async => [
+    ...{
+      ...?_permissions[key],
+      if (accountPeers.containsKey(key))
+        ...{tunPeerPermission, publishedForwardPeerPermission}.difference(
+          _disabledAccountPermissions[key] ?? const <PeerPermission>{},
+        ),
+    },
+  ];
 
   @override
   Future<void> setPeerPermission(
@@ -188,7 +196,23 @@ class DemoGateway implements CoreGateway {
     PeerPermission permission, {
     bool remove = false,
   }) async {
-    if (!_trusted.containsKey(key)) throw StateError('设备不在白名单中');
+    final accountPeer = accountPeers.containsKey(key);
+    if (!_trusted.containsKey(key) && !accountPeer) {
+      throw StateError('设备不在信任列表或同账号设备列表中');
+    }
+    if (accountPeer &&
+        (permission == tunPeerPermission ||
+            permission == publishedForwardPeerPermission)) {
+      if (remove) {
+        _disabledAccountPermissions.putIfAbsent(key, () => {}).add(permission);
+      } else {
+        _disabledAccountPermissions[key]?.remove(permission);
+      }
+      if (!_trusted.containsKey(key) ||
+          permission == publishedForwardPeerPermission) {
+        return;
+      }
+    }
     if (remove) {
       _permissions[key]?.remove(permission);
     } else {

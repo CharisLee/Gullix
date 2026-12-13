@@ -33,7 +33,16 @@ func (a *AppConfig) TrustPeer(key, label string, remove bool) error {
 	}
 	if remove {
 		nextPermissions := clonePeerPermissions(a.PeerPermissions)
-		delete(nextPermissions, key)
+		permission := nextPermissions[key]
+		permission = PeerPermission{
+			DenyAccountTUN:     permission.DenyAccountTUN,
+			DenyAccountForward: permission.DenyAccountForward,
+		}
+		if permissionEmpty(permission) {
+			delete(nextPermissions, key)
+		} else {
+			nextPermissions[key] = permission
+		}
 		if err := SavePeerPermissions(PeerPermissionsPath, nextPermissions); err != nil {
 			a.mu.Unlock()
 			return err

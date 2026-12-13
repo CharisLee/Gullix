@@ -48,6 +48,22 @@ typedef PeerPermission = ({
   int portEnd,
 });
 
+const tunPeerPermission = (
+  capability: 'tun.join',
+  network: '',
+  protocol: '',
+  portStart: 0,
+  portEnd: 0,
+);
+
+const publishedForwardPeerPermission = (
+  capability: 'forward.published',
+  network: '',
+  protocol: '',
+  portStart: 0,
+  portEnd: 0,
+);
+
 class ActiveService {
   const ActiveService(
     this.name,

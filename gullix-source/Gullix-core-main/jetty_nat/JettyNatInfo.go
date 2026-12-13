@@ -37,24 +37,25 @@ import (
 )
 
 type Info struct {
-	preferIPv6      bool
-	relayForwards   map[string]*relayForward
-	forwardSetupMu  sync.Mutex
-	remoteForwardMu sync.Mutex
-	forwardWorkers  sync.WaitGroup
-	stoppedForwards map[string]time.Time
-	isRelay         bool
-	relayPubKey     string
-	relayBandwidth  *relayBandwidthLimiter
-	authenticated   chan struct{}
-	authorized      chan struct{}
-	lastRTT         time.Duration
-	tunSetupMu      sync.Mutex
-	lastTunAttempt  time.Time
-	Status          string
-	Mod             int
-	Name            string
-	PublicKey       string
+	preferIPv6        bool
+	relayForwards     map[string]*relayForward
+	forwardSetupMu    sync.Mutex
+	remoteForwardMu   sync.Mutex
+	forwardWorkers    sync.WaitGroup
+	stoppedForwards   map[string]time.Time
+	requestedForwards map[string]string
+	isRelay           bool
+	relayPubKey       string
+	relayBandwidth    *relayBandwidthLimiter
+	authenticated     chan struct{}
+	authorized        chan struct{}
+	lastRTT           time.Duration
+	tunSetupMu        sync.Mutex
+	lastTunAttempt    time.Time
+	Status            string
+	Mod               int
+	Name              string
+	PublicKey         string
 
 	master *Info
 
@@ -453,10 +454,21 @@ func (info *Info) SendOpenForwardName(name string, RAddr string) (bool, error) {
 	if !IsValidIPPort(RAddr) {
 		return false, fmt.Errorf("地址不合法:%s", RAddr)
 	}
-	_, ok := info.GetForward(name)
-	if ok {
+	info.mu.Lock()
+	if _, active := info.Forwards[name]; active || info.requestedForwards[name] != "" {
+		info.mu.Unlock()
 		return false, fmt.Errorf("已有正在转发的同名，同对象服务:%s", name)
 	}
+	if info.requestedForwards == nil {
+		info.requestedForwards = make(map[string]string)
+	}
+	info.requestedForwards[name] = RAddr
+	info.mu.Unlock()
+	defer func() {
+		info.mu.Lock()
+		delete(info.requestedForwards, name)
+		info.mu.Unlock()
+	}()
 
 	msg := Msg{
 		Type:    ForwardName,
@@ -567,6 +579,9 @@ func (info *Info) StartTunMode() error {
 
 	NatInfoMgr.tunMu.Lock()
 	defer NatInfoMgr.tunMu.Unlock()
+	if !NatInfoMgr.Config.AllowsTunJoin(info.GetPubKey()) {
+		return errors.New("对端未获准使用 TUN 组网")
+	}
 	if !NatInfoMgr.Config.tunReady() {
 		return errors.New("本机已关闭 TUN 组网")
 	}
