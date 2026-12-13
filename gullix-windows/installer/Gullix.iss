@@ -17,10 +17,13 @@ AppName=Gullix
 AppVersion={#AppVersion}
 AppPublisher=Gullix
 AppPublisherURL=https://2t2t.top
-DefaultDirName={localappdata}\Programs\Gullix
+DefaultDirName={autopf}\Gullix
 DefaultGroupName=Gullix
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=yes
+UsePreviousAppDir=yes
 #if AppArchitecture == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -49,4 +52,21 @@ Source: "{#ReleaseRoot}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.ilk,*.lib,*.exp
 Name: "{group}\Gullix"; Filename: "{app}\gullix_desktop.exe"
 Name: "{autodesktop}\Gullix"; Filename: "{app}\gullix_desktop.exe"; Tasks: desktopicon
 [Run]
-Filename: "{app}\gullix_desktop.exe"; Description: "Launch Gullix"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\gullix_desktop.exe"; Description: "Launch Gullix"; Flags: nowait postinstall runasoriginaluser skipifsilent
+[Code]
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  StartupCommand, LegacyPrefix: String;
+begin
+  if (CurStep <> ssPostInstall) or IsAdminInstallMode then
+    Exit;
+
+  { Update the legacy launcher while preserving Windows' startup approval. }
+  LegacyPrefix := ExpandConstant('"{win}\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -EncodedCommand ');
+  if RegQueryStringValue(HKCU, RunKey, 'Gullix', StartupCommand) and
+     (CompareText(Copy(StartupCommand, 1, Length(LegacyPrefix)), LegacyPrefix) = 0) then
+    RegWriteStringValue(HKCU, RunKey, 'Gullix', ExpandConstant('"{app}\gullix_desktop.exe"'));
+end;

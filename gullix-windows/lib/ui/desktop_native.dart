@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,36 +12,11 @@ _DesktopLifecycle? _lifecycle;
 Future<void> initializeDesktop(AppController controller) async {
   if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) return;
   await windowManager.ensureInitialized();
-  if (Platform.isWindows) {
-    final systemRoot = Platform.environment['SystemRoot'] ?? r'C:\Windows';
-    final executable = Platform.resolvedExecutable.replaceAll("'", "''");
-    final workingDirectory = File(
-      Platform.resolvedExecutable,
-    ).parent.path.replaceAll("'", "''");
-    // Launch from the interactive user's session and keep the UAC prompt.
-    final script =
-        "Start-Process -FilePath '$executable' -WorkingDirectory '$workingDirectory' -Verb RunAs";
-    final encoded = base64Encode([
-      for (final unit in script.codeUnits) ...[unit & 255, unit >> 8],
-    ]);
-    launchAtStartup.setup(
-      appName: 'Gullix',
-      appPath:
-          '"$systemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"',
-      args: [
-        '-NoProfile',
-        '-WindowStyle',
-        'Hidden',
-        '-EncodedCommand',
-        encoded,
-      ],
-    );
-  } else {
-    launchAtStartup.setup(
-      appName: 'Gullix',
-      appPath: Platform.resolvedExecutable,
-    );
-  }
+  final executable = Platform.resolvedExecutable;
+  launchAtStartup.setup(
+    appName: 'Gullix',
+    appPath: Platform.isWindows ? '"$executable"' : executable,
+  );
   await windowManager.waitUntilReadyToShow(
     const WindowOptions(
       size: Size(1280, 860),

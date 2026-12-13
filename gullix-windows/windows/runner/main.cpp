@@ -6,17 +6,6 @@
 #include "utils.h"
 
 namespace {
-bool IsElevated() {
-  HANDLE token = nullptr;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
-  TOKEN_ELEVATION elevation{};
-  DWORD size = 0;
-  const BOOL ok = GetTokenInformation(token, TokenElevation, &elevation,
-                                      sizeof(elevation), &size);
-  CloseHandle(token);
-  return ok && elevation.TokenIsElevated;
-}
-
 class InstanceLock {
  public:
   InstanceLock() {
@@ -34,11 +23,6 @@ class InstanceLock {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  if (!IsElevated()) {
-    MessageBoxW(nullptr, L"Gullix requires administrator privileges.", L"Gullix",
-                MB_ICONWARNING | MB_OK);
-    return EXIT_FAILURE;
-  }
   const InstanceLock instance_lock;
   if (!instance_lock.first()) {
     HWND existing = FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Gullix");
