@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const WhiteListPath = "./config/whitelist"
+
+var whitelistSaveMu sync.Mutex
 
 const whitelistTemplate = `# Jetty 白名单
 # 格式: pubkey = noteName
@@ -62,6 +65,8 @@ func LoadWhitelist(filePath string) (map[string]string, error) {
 
 // SaveWhitelist 将白名单写入文件（排序、原子写）
 func SaveWhitelist(filePath string, whitelist map[string]string) error {
+	whitelistSaveMu.Lock()
+	defer whitelistSaveMu.Unlock()
 	dir := filepath.Dir(filePath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -85,9 +90,21 @@ func SaveWhitelist(filePath string, whitelist map[string]string) error {
 	}
 
 	// 原子写：先写临时文件再 rename，避免写一半进程被杀导致文件损坏
-	tmpPath := filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(buf.String()), 0644); err != nil {
+	temporary, err := os.CreateTemp(dir, "."+filepath.Base(filePath)+"-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, filePath)
+	tmpPath := temporary.Name()
+	defer os.Remove(tmpPath)
+	defer temporary.Close()
+	if _, err := temporary.WriteString(buf.String()); err != nil {
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return replaceWhitelistFile(tmpPath, filePath)
 }

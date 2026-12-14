@@ -31,12 +31,13 @@ import (
 )
 
 type node struct {
-	api      pb.CoreEngineClient
-	ctx      context.Context
-	pub, udp string
-	done     chan struct{}
-	waitErr  error
-	conn     *grpc.ClientConn
+	directory string // test-only fixture observation
+	api       pb.CoreEngineClient
+	ctx       context.Context
+	pub, udp  string
+	done      chan struct{}
+	waitErr   error
+	conn      *grpc.ClientConn
 }
 
 func freeTCP(t *testing.T) string {
@@ -96,7 +97,7 @@ func startNodeWithToken(t *testing.T, binary, name, token string, customize ...f
 	if e = cmd.Start(); e != nil {
 		t.Fatal(e)
 	}
-	n := &node{pub: r.PublicKey, udp: udp, done: make(chan struct{})}
+	n := &node{directory: dir, pub: r.PublicKey, udp: udp, done: make(chan struct{})}
 	go func() {
 		n.waitErr = cmd.Wait()
 		close(n.done)
