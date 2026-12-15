@@ -2,6 +2,7 @@ package top.gullix.gullix_desktop
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
@@ -22,13 +24,46 @@ class MainActivity : FlutterActivity() {
     private var consentRequest: VpnRequest? = null
     private var foregroundRequest: VpnRequest? = null
     private var resumed = false
+    private var coreSink: EventChannel.EventSink? = null
+    private val forwardEvent: (String) -> Unit = { event ->
+        runOnUiThread { coreSink?.success(event) }
+    }
+
+    private fun detachCoreEvents() {
+        if (CoreService.events === forwardEvent) CoreService.events = null
+        coreSink = null
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "top.gullix/coreEvents")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
+                    coreSink = sink
+                    CoreService.events = forwardEvent
+                }
+                override fun onCancel(arguments: Any?) = detachCoreEvents()
+            })
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "top.gullix/runtime")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "nativeLibraryDirectory" -> result.success(applicationInfo.nativeLibraryDir)
+                    "coreState" -> result.success(CoreService.state)
+                    "startCore" -> {
+                        val path = call.argument<String>("dataDirectory")
+                        if (path.isNullOrBlank()) {
+                            result.error("core_unavailable", null, null)
+                        } else {
+                            try {
+                                CoreService.start(applicationContext, path) { ok -> result.success(ok) }
+                            } catch (error: RuntimeException) {
+                                Log.w(TAG, "Could not start core service", error)
+                                result.error("core_unavailable", null, null)
+                            }
+                        }
+                    }
+                    "stopCore" -> CoreService.stop(applicationContext) { result.success(null) }
+                    "openBatterySettings" -> openBatterySettings(result)
                     "isVpnReady" -> result.success(GullixVpnService.isReady)
                     "startVpn" -> startVpn(
                         call.argument<String>("dataDirectory"),
@@ -107,11 +142,29 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        detachCoreEvents()
         consentRequest?.result?.error("vpn_unavailable", null, null)
         foregroundRequest?.result?.error("vpn_unavailable", null, null)
         consentRequest = null
         foregroundRequest = null
         super.onDestroy()
+    }
+
+    private fun openBatterySettings(result: MethodChannel.Result) {
+        // Some vendors expose background restrictions only on the app details page.
+        for (intent in listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+        )) {
+            try {
+                startActivity(intent)
+                result.success(null)
+                return
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not open Android battery settings", error)
+            }
+        }
+        result.error("battery_settings_unavailable", null, null)
     }
 
     private fun openVpnSettings(result: MethodChannel.Result) {

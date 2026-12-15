@@ -1,4 +1,6 @@
 <resources>
+    <string name="core_title">Gullix 设备连接</string>
+    <string name="core_description">正在后台维护设备连接，点击管理。</string>
     <string name="gullix_vpn_title">Gullix TUN 组网</string>
     <string name="gullix_vpn_description">转发与已连接设备之间的流量。</string>
 </resources>

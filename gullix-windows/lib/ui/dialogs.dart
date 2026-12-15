@@ -657,6 +657,7 @@ extension _Dialogs on _GullixShellState {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Row(
           children: [
             Icon(deviceIcon(d.name), color: blue),
@@ -831,24 +832,32 @@ extension _Dialogs on _GullixShellState {
     );
   }
 
-  Widget detailLine(String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 85,
-          child: Text(label, style: const TextStyle(fontSize: 12)),
-        ),
-        Expanded(
-          child: SelectableText(
-            value,
-            style: TextStyle(fontSize: 12, color: ink),
-          ),
-        ),
-      ],
-    ),
-  );
+  Widget detailLine(String label, String value) {
+    final title = Text(label, style: const TextStyle(fontSize: 12));
+    final content = SelectableText(
+      value,
+      style: TextStyle(fontSize: 12, color: ink),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Builder(
+        builder: (context) =>
+            MediaQuery.sizeOf(context).width < 480 ||
+                MediaQuery.textScalerOf(context).scale(12) > 16
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [title, const SizedBox(height: 4), content],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 85, child: title),
+                  Expanded(child: content),
+                ],
+              ),
+      ),
+    );
+  }
 
   Future<void> publishService() async {
     final ip = TextEditingController(text: '127.0.0.1'),
@@ -1149,6 +1158,7 @@ extension _Dialogs on _GullixShellState {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(c.tr('服务访问详情', 'Service details')),
         content: SizedBox(
           width: 460,
@@ -1481,6 +1491,54 @@ extension _Dialogs on _GullixShellState {
     });
   }
 
+  Widget peerKeyTile(
+    MapEntry<String, String> entry, {
+    required List<Widget> actions,
+    VoidCallback? onTap,
+  }) {
+    final label = c.tr('设备公钥', 'Device public key');
+    return PeerKeyTile(
+      name: entry.value.isEmpty || entry.value == entry.key
+          ? c.tr('未命名设备', 'Unnamed device')
+          : entry.value,
+      publicKey: entry.key,
+      onTap: onTap,
+      actions: [
+        IconButton(
+          tooltip: c.tr('查看完整公钥', 'View full public key'),
+          icon: const Icon(Icons.visibility_outlined, size: 19),
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (dialog) => AlertDialog(
+              scrollable: true,
+              title: Text(label),
+              content: SelectableText(
+                entry.key,
+                style: const TextStyle(fontFamily: 'monospace'),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => copy(entry.key, label),
+                  child: Text(c.tr('复制完整公钥', 'Copy full public key')),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: Text(c.tr('关闭', 'Close')),
+                ),
+              ],
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: c.tr('复制完整公钥', 'Copy full public key'),
+          onPressed: () => copy(entry.key, label),
+          icon: const Icon(Icons.copy, size: 19),
+        ),
+        ...actions,
+      ],
+    );
+  }
+
   Future<void> trustList() async {
     await showDialog<void>(
       context: context,
@@ -1504,63 +1562,50 @@ extension _Dialogs on _GullixShellState {
                     Icons.verified_user_outlined,
                   ),
                 for (final entry in c.gateway.accountPeers.entries)
-                  ListTile(
-                    title: Text(entry.value),
-                    subtitle: Text(shortKey(entry.key)),
+                  peerKeyTile(
+                    entry,
                     onTap: c.connected && !c.busy
                         ? () => managePeerPermissions(entry.key, entry.value)
                         : null,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        accountPeerBadge(),
-                        peerPermissionButton(entry.key, entry.value),
-                      ],
-                    ),
+                    actions: [
+                      Text(
+                        c.tr('同账号 · 自动白名单', 'Same account · Trusted'),
+                        style: const TextStyle(fontSize: 11, color: blue),
+                      ),
+                      peerPermissionButton(entry.key, entry.value),
+                    ],
                   ),
                 for (final entry in c.snapshot.trustedDevices.entries)
-                  ListTile(
-                    title: Text(
-                      entry.value.isEmpty
-                          ? c.tr('未命名设备', 'Unnamed device')
-                          : entry.value,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      shortKey(entry.key),
-                      style: const TextStyle(fontSize: 11),
-                    ),
+                  peerKeyTile(
+                    entry,
                     onTap: c.connected && !c.busy
                         ? () => managePeerPermissions(entry.key, entry.value)
                         : null,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        peerPermissionButton(entry.key, entry.value),
-                        IconButton(
-                          tooltip: c.tr('撤销信任', 'Revoke trust'),
-                          onPressed: c.busy || !c.connected
-                              ? null
-                              : () => confirmAction(
-                                  c.tr(
-                                    '撤销此设备的信任？',
-                                    'Revoke trust for this device?',
-                                  ),
-                                  c.tr(
-                                    '移除此公钥的手动授权。同账号设备仍按账号授权处理。已有连接可在设备页断开。',
-                                    'Remove manual trust for this key. Same-account devices keep their account trust. You can end existing connections in Devices.',
-                                  ),
-                                  () => c.gateway.trust(
-                                    entry.key,
-                                    '',
-                                    remove: true,
-                                  ),
-                                  c.tr('已撤销设备信任', 'Device trust revoked'),
+                    actions: [
+                      peerPermissionButton(entry.key, entry.value),
+                      IconButton(
+                        tooltip: c.tr('撤销信任', 'Revoke trust'),
+                        onPressed: c.busy || !c.connected
+                            ? null
+                            : () => confirmAction(
+                                c.tr(
+                                  '撤销此设备的信任？',
+                                  'Revoke trust for this device?',
                                 ),
-                          icon: const Icon(Icons.delete_outline, size: 19),
-                        ),
-                      ],
-                    ),
+                                c.tr(
+                                  '移除此公钥的手动授权。同账号设备仍按账号授权处理。已有连接可在设备页断开。',
+                                  'Remove manual trust for this key. Same-account devices keep their account trust. You can end existing connections in Devices.',
+                                ),
+                                () => c.gateway.trust(
+                                  entry.key,
+                                  '',
+                                  remove: true,
+                                ),
+                                c.tr('已撤销设备信任', 'Device trust revoked'),
+                              ),
+                        icon: const Icon(Icons.delete_outline, size: 19),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -1580,4 +1625,73 @@ extension _Dialogs on _GullixShellState {
       ),
     );
   }
+}
+
+class PeerKeyTile extends StatelessWidget {
+  const PeerKeyTile({
+    super.key,
+    required this.name,
+    required this.publicKey,
+    required this.actions,
+    this.onTap,
+  });
+  final String name;
+  final String publicKey;
+  final List<Widget> actions;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scale = MediaQuery.textScalerOf(context);
+      final stacked = constraints.maxWidth < 480 || scale.scale(12) > 13;
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        onTap: onTap,
+        title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, available) {
+                // Reserve equal space for each end of the key, including at large font sizes.
+                final style = DefaultTextStyle.of(
+                  context,
+                ).style.copyWith(fontSize: 12, fontFamily: 'monospace');
+                final glyph = TextPainter(
+                  text: TextSpan(text: '0', style: style),
+                  textDirection: TextDirection.ltr,
+                  textScaler: scale,
+                )..layout();
+                final count = ((available.maxWidth / glyph.width - 2) / 2)
+                    .floor()
+                    .clamp(1, 14);
+                glyph.dispose();
+                final preview = publicKey.length <= count * 2 + 1
+                    ? publicKey
+                    : '${publicKey.substring(0, count)}…${publicKey.substring(publicKey.length - count)}';
+                return Text(
+                  preview,
+                  style: style,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  textDirection: TextDirection.ltr,
+                );
+              },
+            ),
+            if (stacked)
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actions,
+              ),
+          ],
+        ),
+        trailing: stacked
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: actions),
+      );
+    },
+  );
 }

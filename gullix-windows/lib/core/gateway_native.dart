@@ -24,8 +24,14 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     this.requireActivation = true,
     this.enableLighthouses = true,
     this.lighthousePoolOverride,
-  });
+    MethodChannel? androidRuntimeOverride,
+  }) : _androidRuntime =
+           androidRuntimeOverride ?? (Platform.isAndroid ? _runtime : null);
   static const _runtime = MethodChannel('top.gullix/runtime');
+  static const _coreEvents = EventChannel('top.gullix/coreEvents');
+  final MethodChannel? _androidRuntime;
+  StreamSubscription<dynamic>? _androidEvents;
+  bool _androidActive = false;
   final bool enableLighthouses;
   // Process integration tests inject a local pool; no user-facing override.
   @override
@@ -68,7 +74,7 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
   @override
   bool get initialized => _initialized;
   @override
-  bool get ownsProcess => _process != null;
+  bool get ownsProcess => _process != null || _androidActive;
   @override
   String get dataDirectory => _directory;
   @override
@@ -86,6 +92,57 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     await _readDevicePublicKey();
     await _discoverAccount();
     await loadLighthouseConfiguration();
+    if (_androidRuntime != null && !_disposed) {
+      _androidEvents ??= _coreEvents.receiveBroadcastStream().listen(
+        _onAndroidEvent,
+        onError: (Object error) => developer.log(
+          'Core event stream unavailable',
+          name: 'gullix.core',
+          error: error,
+        ),
+      );
+    }
+  }
+
+  void _onAndroidEvent(dynamic event) {
+    if (_disposed || event is! String) return;
+    if (event == 'GULLIX_NETWORK') {
+      _lastLighthouseProbe = DateTime(2000);
+      _events.add(const CoreEvent('', networkChanged: true));
+      return;
+    }
+    const exit = 'GULLIX_EXIT ';
+    if (!event.startsWith(exit)) {
+      _onDiagnostic(event);
+      return;
+    }
+    final code = int.tryParse(event.substring(exit.length));
+    if (code == null) return;
+    // The service may already be restarting. Re-read its state and the TLS
+    // certificate on the next refresh, even if the old streams haven't ended.
+    _subscribed = false;
+    if (!_stoppedIntentionally) {
+      _events.add(
+        CoreEvent('本地核心已退出，代码 $code', error: true, unexpectedExit: true),
+      );
+    }
+  }
+
+  void _onDiagnostic(String line) {
+    const marker = 'GULLIX_DIAGNOSTIC ';
+    if (!_disposed &&
+        line.length <= marker.length + 120 &&
+        line.startsWith(marker)) {
+      _events.add(
+        CoreEvent('', diagnosticSource: line.substring(marker.length)),
+      );
+    }
+  }
+
+  Future<bool> _androidReady() async {
+    final state = await _androidRuntime!.invokeMethod<String>('coreState');
+    _androidActive = state == 'running' || state == 'starting';
+    return state == 'running';
   }
 
   Future<void> _readDevicePublicKey() async {
@@ -452,9 +509,12 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
 
   @override
   Future<CoreSnapshot> refresh() async {
-    // Android only attaches to the subprocess this app started. Polling before
-    // starting it would repeatedly retry a stale socket from the last run.
-    if (Platform.isAndroid && _process == null) throw const CoreIdle();
+    // The Android service can outlive an engine or restart its child between
+    // polls. Don't try stale sockets while the child is being recovered.
+    if (_androidRuntime != null && !await _androidReady()) {
+      if (_channel != null) await _closeChannel();
+      throw const CoreIdle();
+    }
     try {
       if (_client == null || !_subscribed) await _attach();
       _stoppedIntentionally = false;
@@ -529,8 +589,8 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     } catch (e) {
       await _closeChannel();
       if (_stoppedIntentionally) throw const CoreIdle();
-      if (Platform.isAndroid) {
-        if (_process == null) throw const CoreIdle();
+      if (_androidRuntime != null) {
+        if (!await _androidReady()) throw const CoreIdle();
         if (e is GrpcError) {
           if (e.code == StatusCode.deadlineExceeded ||
               e.code == StatusCode.unavailable) {
@@ -592,7 +652,8 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     if (!await File('$path/config/core.ini').exists()) {
       throw StateError('此目录中没有 config/core.ini');
     }
-    if (_process != null) throw StateError('请先停止本客户端启动的核心');
+    if (_androidRuntime != null) await _androidReady();
+    if (ownsProcess) throw StateError('请先停止本客户端启动的核心');
     await _closeChannel();
     _directory = path;
     _initialized = true;
@@ -609,27 +670,20 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     if (!_initialized) throw StateError('请先创建或选择本机身份');
     if (requireActivation) await _accountAction('check');
     if (_disposed) return;
-    if (!Platform.isAndroid) {
-      try {
-        await _attach();
-        return;
-      } catch (_) {}
-    }
+    if (_androidRuntime != null) return _startAndroidCore();
+    try {
+      await _attach();
+      return;
+    } catch (_) {}
     if (_disposed) return;
     if (_process != null) throw StateError('核心进程仍在运行，请查看日志或先停止核心');
-    final restoreVpn =
-        Platform.isAndroid &&
-        _parseIni(
-              await File('$_directory/config/core.ini').readAsString(),
-            )['TunConfig']?['On']?.toLowerCase() ==
-            'true';
     final process = await Process.start(
       await _binary('gullix-core'),
       [
         '--data-dir',
         _directory,
         '--no-pause',
-        if (Platform.isAndroid || Platform.isMacOS) '--managed',
+        if (Platform.isMacOS) '--managed',
       ],
       workingDirectory: _directory,
       environment: const {'GULLIX_DIAGNOSTIC_EVENTS': '1'},
@@ -642,34 +696,12 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     }
     _process = process;
     // Drain both pipes; raw process text may contain sensitive operational data.
-    final ready = Completer<bool>();
-    if (Platform.isAndroid) {
-      process.stdout
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())
-          .listen((line) {
-            if (line == 'GULLIX_CORE_READY' && !ready.isCompleted) {
-              ready.complete(true);
-            }
-          });
-    } else {
-      process.stdout.drain<void>();
-    }
-    const marker = 'GULLIX_DIAGNOSTIC ';
+    process.stdout.drain<void>();
     process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen((line) {
-          if (!_disposed &&
-              line.length <= marker.length + 120 &&
-              line.startsWith(marker)) {
-            _events.add(
-              CoreEvent('', diagnosticSource: line.substring(marker.length)),
-            );
-          }
-        });
+        .listen(_onDiagnostic);
     process.exitCode.then((code) {
-      if (!ready.isCompleted) ready.complete(false);
       if (identical(_process, process)) {
         _process = null;
         if (!_disposed) {
@@ -685,45 +717,6 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
       }
       if (identical(_stoppingProcess, process)) _stoppingProcess = null;
     });
-    if (Platform.isAndroid) {
-      try {
-        if (!await ready.future.timeout(const Duration(seconds: 12))) {
-          throw StateError('核心启动失败，请查看活动日志');
-        }
-        await _attach();
-      } on TimeoutException catch (e) {
-        developer.log(
-          'Core did not announce readiness',
-          name: 'gullix.core',
-          error: e,
-        );
-        await _stopFailedStart(process);
-        throw const CoreStartTimeout();
-      } on GrpcError catch (e) {
-        developer.log(
-          'Core IPC did not become ready',
-          name: 'gullix.core',
-          error: e,
-        );
-        await _stopFailedStart(process);
-        throw const CoreStartTimeout();
-      } catch (_) {
-        await _stopFailedStart(process);
-        rethrow;
-      }
-      if (restoreVpn) {
-        try {
-          await _startAndroidVpn(requestPermission: false);
-        } on AndroidVpnError catch (e) {
-          developer.log(
-            'VPN could not be restored',
-            name: 'gullix.vpn',
-            error: e,
-          );
-        }
-      }
-      return;
-    }
     Object? last;
     for (var i = 0; i < 30; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -743,20 +736,44 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     throw const CoreStartTimeout();
   }
 
-  Future<void> _stopFailedStart(Process process) async {
-    _stoppingProcess = process;
-    await process.stdin.close();
-    await process.exitCode.timeout(
-      const Duration(seconds: 2),
-      onTimeout: () {
-        process.kill();
-        return -1;
-      },
-    );
+  Future<void> _startAndroidCore() async {
+    try {
+      if (!await _androidReady()) {
+        if (_disposed) return;
+        final ready = await _androidRuntime!
+            .invokeMethod<bool>('startCore', {'dataDirectory': _directory})
+            .timeout(const Duration(seconds: 18));
+        if (ready != true) throw StateError('核心启动失败，请查看活动日志');
+        _androidActive = true;
+      }
+      // A failed UI attachment must not terminate an existing background core.
+      if (!_disposed) await _attach();
+    } on PlatformException catch (error) {
+      if (error.code != 'core_unavailable') rethrow;
+      throw StateError('无法启动 Android 后台服务，请返回应用后重试');
+    } on TimeoutException {
+      throw const CoreStartTimeout();
+    } on GrpcError {
+      throw const CoreCommunicationError();
+    }
   }
 
   @override
   Future<void> stop() async {
+    if (_androidRuntime != null) {
+      _stoppedIntentionally = true;
+      try {
+        // Cancel service retries before the child exits. Sending closeCore
+        // directly would look like an unexpected exit to the supervisor.
+        await _androidRuntime.invokeMethod<void>('stopCore');
+        _androidActive = false;
+      } catch (_) {
+        _stoppedIntentionally = false;
+        rethrow;
+      }
+      await _closeChannel();
+      return;
+    }
     final process = _process;
     if (process == null) throw StateError('此核心由其他程序启动，请在启动它的程序中关闭');
     _stoppedIntentionally = true;
@@ -776,12 +793,11 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
     }
     _process = null;
     await _closeChannel();
-    if (Platform.isAndroid) await _runtime.invokeMethod<void>('stopVpn');
   }
 
   @override
   Future<void> restart() async {
-    if (_process != null) {
+    if (_androidRuntime != null || _process != null) {
       await stop();
     } else if (_client != null) {
       throw StateError('独立运行的核心请在原程序中重启');
@@ -1173,6 +1189,7 @@ class NativeGateway with LighthouseManagement implements CoreGateway {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    await _androidEvents?.cancel();
     if (_process != null) await stop();
     await _closeChannel();
     await _events.close();

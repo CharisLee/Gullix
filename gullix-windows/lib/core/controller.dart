@@ -228,6 +228,10 @@ class AppController extends ChangeNotifier {
       _updateDiagnosticIdentity();
       _subscription = gateway.events.listen((e) {
         if (_disposed) return;
+        if (e.networkChanged) {
+          unawaited(refresh());
+          return;
+        }
         if (e.approvalsReset) _resetConnectionRequests();
         if (e.closedRequestId case final id?) _removeConnectionRequest(id);
         if (e.request case final request?) {

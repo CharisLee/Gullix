@@ -238,6 +238,7 @@ class CoreEvent {
     this.error = false,
     this.diagnosticSource,
     this.unexpectedExit = false,
+    this.networkChanged = false,
     this.up,
     this.down,
     this.request,
@@ -251,6 +252,7 @@ class CoreEvent {
   final bool error;
   final String? diagnosticSource;
   final bool unexpectedExit;
+  final bool networkChanged;
   final double? up, down;
 }
 

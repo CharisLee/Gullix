@@ -314,14 +314,14 @@ extension _Pages on _GullixShellState {
             OutlinedButton(
               onPressed: c.busy
                   ? null
-                  : () => c.connected
+                  : () => c.connected || backgroundCore
                         ? confirmStop()
                         : perform(
                             c.gateway.start,
                             success: c.tr('核心已启动', 'Core started'),
                           ),
               child: Text(
-                c.connected
+                c.connected || backgroundCore
                     ? c.tr('停止核心', 'Stop core')
                     : c.tr('启动核心', 'Start core'),
               ),
@@ -1671,10 +1671,17 @@ extension _Pages on _GullixShellState {
                             '已连接 · 独立运行',
                             'Connected · Running independently',
                           ))
+                  : backgroundCore
+                  ? c.tr('正在连接后台核心', 'Connecting to the background core')
                   : c.tr('未连接', 'Disconnected'),
               Wrap(
                 spacing: 8,
                 children: [
+                  if (backgroundCore && !c.connected)
+                    OutlinedButton(
+                      onPressed: c.busy ? null : confirmStop,
+                      child: Text(c.tr('停止核心', 'Stop core')),
+                    ),
                   OutlinedButton(
                     onPressed: c.busy
                         ? null
@@ -1692,6 +1699,21 @@ extension _Pages on _GullixShellState {
               ),
             ),
             const Divider(),
+            if (mobile && !c.gateway.demo) ...[
+              settingRow(
+                Icons.battery_saver_outlined,
+                c.tr('后台运行', 'Background operation'),
+                c.tr(
+                  '如果锁屏后经常断连，可在系统电池设置中允许 Gullix 后台运行。这可能增加耗电量。',
+                  'If connections drop when the screen locks, allow Gullix to run in the background in Android battery settings. This may increase battery use.',
+                ),
+                TextButton(
+                  onPressed: openAndroidBatterySettings,
+                  child: Text(c.tr('电池设置', 'Battery settings')),
+                ),
+              ),
+              const Divider(),
+            ],
             settingRow(
               Icons.speed_outlined,
               c.tr('IPv6 加速', 'Prefer IPv6'),
@@ -1842,6 +1864,22 @@ extension _Pages on _GullixShellState {
       ),
     ],
   );
+  Future<void> openAndroidBatterySettings() async {
+    try {
+      await const MethodChannel(
+        'top.gullix/runtime',
+      ).invokeMethod<void>('openBatterySettings');
+    } on PlatformException {
+      toast(
+        c.tr(
+          '请在系统设置中搜索「电池优化」，再选择 Gullix。',
+          'Search for battery optimization in Android Settings and select Gullix.',
+        ),
+        error: true,
+      );
+    }
+  }
+
   Widget settingRow(
     IconData icon,
     String title,

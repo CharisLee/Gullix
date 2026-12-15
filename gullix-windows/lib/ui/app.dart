@@ -39,6 +39,7 @@ class _GullixShellState extends State<GullixShell> {
   String query = '', deviceFilter = '全部';
   final search = TextEditingController();
   bool get mobile => !kIsWeb && Platform.isAndroid;
+  bool get backgroundCore => mobile && !c.gateway.demo && c.gateway.ownsProcess;
   bool get macOS => !kIsWeb && Platform.isMacOS;
   bool get windows => !kIsWeb && Platform.isWindows;
   bool get dark => Theme.of(context).brightness == Brightness.dark;
@@ -749,7 +750,9 @@ class _GullixShellState extends State<GullixShell> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  c.gateway.initialized
+                  backgroundCore
+                      ? c.tr('正在连接后台核心', 'Connecting to the background core')
+                      : c.gateway.initialized
                       ? (c.gateway.activated
                             ? (mobile
                                   ? c.tr('等待启动核心', 'Ready to start')
@@ -768,10 +771,15 @@ class _GullixShellState extends State<GullixShell> {
                 Text(
                   c.gateway.initialized
                       ? (c.error ??
-                            c.tr(
-                              '启动本地核心后即可连接设备',
-                              'Start the local core to connect devices',
-                            ))
+                            (backgroundCore
+                                ? c.tr(
+                                    '可等待自动恢复，或停止核心。',
+                                    'Wait for recovery or stop the core.',
+                                  )
+                                : c.tr(
+                                    '启动本地核心后即可连接设备',
+                                    'Start the local core to connect devices',
+                                  )))
                       : c.tr(
                           mobile
                               ? '为这台 Android 设备创建身份后即可继续。'
@@ -787,6 +795,8 @@ class _GullixShellState extends State<GullixShell> {
           FilledButton(
             onPressed: c.busy
                 ? null
+                : backgroundCore
+                ? confirmStop
                 : () => c.gateway.initialized
                       ? (c.gateway.activated
                             ? perform(
@@ -796,7 +806,9 @@ class _GullixShellState extends State<GullixShell> {
                             : activateDevice())
                       : onboarding(),
             child: Text(
-              c.gateway.initialized
+              backgroundCore
+                  ? c.tr('停止核心', 'Stop core')
+                  : c.gateway.initialized
                   ? (c.gateway.activated
                         ? c.tr('启动核心', 'Start core')
                         : c.tr('导入激活 Key', 'Import activation key'))

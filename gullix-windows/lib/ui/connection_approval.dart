@@ -115,31 +115,25 @@ extension _ConnectionApproval on _GullixShellState {
             title: Text(c.tr('黑名单', 'Blacklist')),
             content: SizedBox(
               width: 500,
-              child: SingleChildScrollView(
-                child: peers.isEmpty
-                    ? Text(c.tr('当前没有拉黑的设备。', 'No blocked devices.'))
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final peer in peers.entries)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                peer.value == peer.key
-                                    ? shortKey(peer.key)
-                                    : peer.value,
-                              ),
-                              subtitle: SelectableText(peer.key),
-                              trailing: TextButton(
+              height: peers.isEmpty ? null : 300,
+              child: peers.isEmpty
+                  ? Text(c.tr('当前没有拉黑的设备。', 'No blocked devices.'))
+                  : ListView(
+                      children: [
+                        for (final peer in peers.entries)
+                          peerKeyTile(
+                            peer,
+                            actions: [
+                              TextButton(
                                 onPressed: saving
                                     ? null
                                     : () => save(peer.key, remove: true),
                                 child: Text(c.tr('解除拉黑', 'Unblock')),
                               ),
-                            ),
-                        ],
-                      ),
-              ),
+                            ],
+                          ),
+                      ],
+                    ),
             ),
             actions: [
               TextButton(
