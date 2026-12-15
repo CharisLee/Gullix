@@ -52,7 +52,7 @@ Source: "{#ReleaseRoot}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.ilk,*.lib,*.exp
 Name: "{group}\Gullix"; Filename: "{app}\gullix_desktop.exe"
 Name: "{autodesktop}\Gullix"; Filename: "{app}\gullix_desktop.exe"; Tasks: desktopicon
 [Run]
-Filename: "{app}\gullix_desktop.exe"; Description: "Launch Gullix"; Flags: nowait postinstall runasoriginaluser skipifsilent
+Filename: "{app}\gullix_desktop.exe"; WorkingDir: "{app}"; Description: "Launch Gullix"; Flags: shellexec nowait postinstall runasoriginaluser skipifsilent
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
@@ -64,9 +64,10 @@ begin
   if (CurStep <> ssPostInstall) or IsAdminInstallMode then
     Exit;
 
-  { Update the legacy launcher while preserving Windows' startup approval. }
+  { Keep Windows' startup approval when upgrading a per-user installation. }
   LegacyPrefix := ExpandConstant('"{win}\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -EncodedCommand ');
   if RegQueryStringValue(HKCU, RunKey, 'Gullix', StartupCommand) and
-     (CompareText(Copy(StartupCommand, 1, Length(LegacyPrefix)), LegacyPrefix) = 0) then
-    RegWriteStringValue(HKCU, RunKey, 'Gullix', ExpandConstant('"{app}\gullix_desktop.exe"'));
+     ((CompareText(StartupCommand, ExpandConstant('"{app}\gullix_desktop.exe"')) = 0) or
+      (CompareText(Copy(StartupCommand, 1, Length(LegacyPrefix)), LegacyPrefix) = 0)) then
+    RegWriteStringValue(HKCU, RunKey, 'Gullix', ExpandConstant('"{app}\gullix_startup.exe"'));
 end;

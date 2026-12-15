@@ -33,9 +33,15 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
-target_link_options(${BINARY_NAME} PRIVATE "/MANIFESTUAC:level='asInvoker' uiAccess='false'")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "advapi32.lib")
+target_link_options(${BINARY_NAME} PRIVATE "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Windows runs the sign-in entry before the GUI can request elevation.
+add_executable(gullix_startup WIN32 "startup.cpp")
+apply_standard_settings(gullix_startup)
+target_link_libraries(gullix_startup PRIVATE "shell32.lib")
+target_link_options(gullix_startup PRIVATE "/MANIFESTUAC:level='asInvoker' uiAccess='false'")

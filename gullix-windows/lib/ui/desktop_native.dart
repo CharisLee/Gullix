@@ -13,10 +13,10 @@ Future<void> initializeDesktop(AppController controller) async {
   if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) return;
   await windowManager.ensureInitialized();
   final executable = Platform.resolvedExecutable;
-  launchAtStartup.setup(
-    appName: 'Gullix',
-    appPath: Platform.isWindows ? '"$executable"' : executable,
-  );
+  final startupExecutable = Platform.isWindows
+      ? '"${File(executable).parent.path}\\gullix_startup.exe"'
+      : executable;
+  launchAtStartup.setup(appName: 'Gullix', appPath: startupExecutable);
   await windowManager.waitUntilReadyToShow(
     const WindowOptions(
       size: Size(1280, 860),

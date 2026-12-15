@@ -8,7 +8,7 @@ if (-not $Version) {
 }
 $flutterArch = if ($Architecture -eq 'amd64') { 'x64' } else { 'arm64' }
 $bundle = Join-Path $projectRoot "build\windows\$flutterArch\runner\Release"
-foreach ($required in @('gullix_desktop.exe','flutter_windows.dll','data\icudtl.dat','runtime\gullix-core.exe','runtime\gullix-init.exe')) {
+foreach ($required in @('gullix_desktop.exe','gullix_startup.exe','flutter_windows.dll','data\icudtl.dat','runtime\gullix-core.exe','runtime\gullix-init.exe')) {
   if (-not (Test-Path -LiteralPath (Join-Path $bundle $required))) { throw "Release bundle incomplete: $required. Run build-windows.ps1 first." }
 }
 if (-not $Compiler) {

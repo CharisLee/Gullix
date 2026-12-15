@@ -2,10 +2,40 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <filesystem>
+#include <string>
+
 #include "flutter_window.h"
 #include "utils.h"
 
 namespace {
+void MigrateStartupEntry() {
+  const wchar_t* run_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+  std::wstring executable(32768, L'\0');
+  const DWORD length = GetModuleFileNameW(
+      nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+  if (length == 0 || length >= executable.size()) return;
+  executable.resize(length);
+
+  const auto previous = L"\"" + executable + L"\"";
+  std::wstring command(previous.size() + 1, L'\0');
+  DWORD size = static_cast<DWORD>(command.size() * sizeof(wchar_t));
+  if (RegGetValueW(HKEY_CURRENT_USER, run_key, L"Gullix", RRF_RT_REG_SZ,
+                   nullptr, command.data(), &size) != ERROR_SUCCESS ||
+      CompareStringOrdinal(previous.c_str(), -1, command.c_str(), -1, TRUE) !=
+          CSTR_EQUAL) {
+    return;
+  }
+
+  // Keep the user's existing StartupApproved setting when changing the target.
+  const auto launcher = std::filesystem::path(executable).parent_path() /
+                        L"gullix_startup.exe";
+  const auto updated = L"\"" + launcher.wstring() + L"\"";
+  RegSetKeyValueW(HKEY_CURRENT_USER, run_key, L"Gullix", REG_SZ,
+                  updated.c_str(),
+                  static_cast<DWORD>((updated.size() + 1) * sizeof(wchar_t)));
+}
+
 class InstanceLock {
  public:
   InstanceLock() {
@@ -32,6 +62,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
     return EXIT_SUCCESS;
   }
+
+  MigrateStartupEntry();
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
